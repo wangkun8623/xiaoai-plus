@@ -10,7 +10,7 @@ namespace xiaoai_plus::wakeup {
 
 namespace {
 
-constexpr float kKwsThreshold = 0.12f;
+constexpr float kKwsThreshold = 0.08f;
 
 const auto kLog = xiaoai_plus::GetLogger("kws");
 
@@ -32,7 +32,7 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.num_threads = 2;
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
-          c.keywords_score = 2.5f;
+          c.keywords_score = 2.0f;
           c.num_trailing_blanks = 0;
           c.max_active_paths = 8;
           c.keywords_file = cfg.keywords_file;
