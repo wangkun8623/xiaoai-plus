@@ -28,9 +28,13 @@ class LocalListener {
   void Close();
 
  private:
+  void DropDiag(const char* reason);
+
+ private:
   Config cfg_;
   std::mutex mu_;
   std::chrono::steady_clock::time_point last_trigger_{};
+  std::chrono::steady_clock::time_point last_drop_log_{};
   bool closed_{false};
 };
 

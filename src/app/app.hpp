@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -91,6 +92,8 @@ class App {
 
   std::atomic<bool> running_{false};
   std::atomic<bool> stopping_{false};
+  // 诊断心跳：记录最近一次采集心跳日志时间，避免每帧刷屏
+  std::chrono::steady_clock::time_point last_audio_diag_{};
   std::mutex run_mu_;
   std::condition_variable run_cv_;
   std::thread welcome_thread_;

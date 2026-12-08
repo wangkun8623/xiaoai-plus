@@ -12,10 +12,12 @@ LocalListener::LocalListener(Config cfg) : cfg_(std::move(cfg)) {}
 
 void LocalListener::AcceptPcm(const std::vector<uint8_t>& chunk) {
   if (chunk.empty() || !cfg_.gate || !cfg_.trigger || !cfg_.kws_engine) {
+    DropDiag("missing deps");
     return;
   }
 
   if (cfg_.gate->step() != Step::kIdle) {
+    DropDiag("gate busy");
     return;
   }
 
@@ -57,6 +59,15 @@ void LocalListener::Close() {
   closed_ = true;
   if (cfg_.kws_engine) {
     cfg_.kws_engine->Reset();
+  }
+}
+
+void LocalListener::DropDiag(const char* reason) {
+  const auto now = std::chrono::steady_clock::now();
+  if (last_drop_log_.time_since_epoch().count() == 0 ||
+      std::chrono::duration_cast<std::chrono::seconds>(now - last_drop_log_).count() >= 5) {
+    last_drop_log_ = now;
+    kLog->info("listener drop: {}", reason);
   }
 }
 

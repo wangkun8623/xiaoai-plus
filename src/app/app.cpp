@@ -452,6 +452,23 @@ void App::OnInputAudio(const std::vector<uint8_t>& chunk) {
   if (kws_listener_) {
     kws_listener_->AcceptPcm(kws_mono_buf_);
   }
+
+  // 诊断心跳：每 5 秒记录一次采集是否在流动、单声道电平，用于判断卡死时采集链路是否中断
+  {
+    const auto now = std::chrono::steady_clock::now();
+    if (last_audio_diag_.time_since_epoch().count() == 0 ||
+        std::chrono::duration_cast<std::chrono::seconds>(now - last_audio_diag_).count() >= 5) {
+      last_audio_diag_ = now;
+      const size_t mono_samples = kws_mono_buf_.size() / sizeof(int16_t);
+      double peak = 0.0;
+      for (size_t i = 0; i < mono_samples; ++i) {
+        const auto v = std::abs(reinterpret_cast<const int16_t*>(kws_mono_buf_.data())[i]);
+        if (v > peak) peak = static_cast<double>(v);
+      }
+      kLog->info("audio heartbeat: chunk_bytes={} mono_samples={} peak={:.0f} mic_rms={:.0f}",
+                 chunk.size(), mono_samples, peak, echo_stats.mic_rms);
+    }
+  }
   if (!gate_ || gate_->step() != wakeup::Step::kActive) {
     return;
   }
