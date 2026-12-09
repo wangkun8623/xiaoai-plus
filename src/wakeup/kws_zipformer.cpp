@@ -32,7 +32,7 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.num_threads = 2;
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
-          c.keywords_score = 2.0f;
+          c.keywords_score = 1.0f;
           c.num_trailing_blanks = 1;
           c.max_active_paths = 16;
           c.keywords_file = cfg.keywords_file;
