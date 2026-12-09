@@ -11,6 +11,8 @@ namespace xiaoai_plus::wakeup {
 namespace {
 
 constexpr float kKwsThreshold = 0.08f;
+// Mild digital makeup gain for the KWS mono feed; protects against clipping.
+constexpr float kKwsInputGain = 1.3f;
 
 const auto kLog = xiaoai_plus::GetLogger("kws");
 
@@ -29,11 +31,11 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.transducer.encoder = cfg.encoder_path;
           c.model_config.transducer.decoder = cfg.decoder_path;
           c.model_config.transducer.joiner = cfg.joiner_path;
-          c.model_config.num_threads = 2;
+          c.model_config.num_threads = 4;
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
-          c.keywords_score = 1.0f;
-          c.num_trailing_blanks = 1;
+          c.keywords_score = 1.5f;
+          c.num_trailing_blanks = 2;
           c.max_active_paths = 16;
           c.keywords_file = cfg.keywords_file;
           auto s = sherpa_onnx::cxx::KeywordSpotter::Create(c);
@@ -67,7 +69,10 @@ struct ZipformerKwsEngine::Impl {
 
     samples.resize(n);
     for (size_t i = 0; i < n; ++i) {
-      samples[i] = static_cast<float>(in[i]) / 32768.0f;
+      float v = static_cast<float>(in[i]) / 32768.0f * kKwsInputGain;
+      if (v > 1.0f) v = 1.0f;
+      if (v < -1.0f) v = -1.0f;
+      samples[i] = v;
     }
 
     stream.AcceptWaveform(sample_rate, samples.data(), static_cast<int32_t>(n));
