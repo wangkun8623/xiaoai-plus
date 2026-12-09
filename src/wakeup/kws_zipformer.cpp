@@ -10,7 +10,7 @@ namespace xiaoai_plus::wakeup {
 
 namespace {
 
-constexpr float kKwsThreshold = 0.08f;
+constexpr float kKwsThreshold = 0.06f;
 // Mild digital makeup gain for the KWS mono feed; protects against clipping.
 constexpr float kKwsInputGain = 1.3f;
 
@@ -34,7 +34,7 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.num_threads = 4;
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
-          c.keywords_score = 1.5f;
+          c.keywords_score = 2.5f;
           c.num_trailing_blanks = 2;
           c.max_active_paths = 16;
           c.keywords_file = cfg.keywords_file;
