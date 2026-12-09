@@ -25,6 +25,21 @@ constexpr int kWelcomeResponseTimeoutSec = 8;
 constexpr float kKwsThreshold = 0.20f;
 constexpr int kMinTriggerIntervalMs = 800;
 
+bool IsFarewellText(const std::string& text) {
+  static const char* kFarewellWords[] = {"再见", "拜拜", "退下", "退出", "告辞"};
+  for (const char* w : kFarewellWords) {
+    if (text.find(w) != std::string::npos) {
+      return true;
+    }
+  }
+  std::string lower;
+  lower.reserve(text.size());
+  for (char ch : text) {
+    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  }
+  return lower.find("bye") != std::string::npos;
+}
+
 struct EchoStats {
   double mic_rms{0.0};
   double ref_rms{0.0};
@@ -572,7 +587,7 @@ void App::OnAsrFinal(const std::string& text) {
   if (gate_ && gate_->step() == wakeup::Step::kActive) {
     gate_->RefreshTimeout();
   }
-  if (text.find("再见") != std::string::npos) {
+  if (IsFarewellText(text)) {
     std::lock_guard<std::mutex> lock(mu_);
     BeginFarewellStateLocked();
   }
@@ -725,7 +740,7 @@ void App::TryFinalizeFarewell() {
   bool should_close = false;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (farewell_pending_ && farewell_chat_ended_ && farewell_tts_started_ &&
+    if (farewell_pending_ && farewell_tts_started_ &&
         !is_ai_speaking_ &&
         pending_playback_chunks_ == 0) {
       should_close = true;
