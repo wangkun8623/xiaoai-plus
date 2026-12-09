@@ -33,8 +33,8 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
           c.keywords_score = 2.0f;
-          c.num_trailing_blanks = 0;
-          c.max_active_paths = 8;
+          c.num_trailing_blanks = 1;
+          c.max_active_paths = 16;
           c.keywords_file = cfg.keywords_file;
           auto s = sherpa_onnx::cxx::KeywordSpotter::Create(c);
           if (s.Get() == nullptr) {
