@@ -353,7 +353,7 @@ bool ArkClient::StartSession(std::chrono::milliseconds timeout) {
            {{"format", {{"type", "pcm"}, {"rate", cfg_.audio.sample_rate}}},
             {"transcription", {{"enabled", cfg_.ark.enable_input_transcription}}}}},
           {"output",
-           {{"format", {{"type", "pcm"}, {"rate", cfg_.ark.output_sample_rate}}},
+           {{"format", {{"type", "pcm_s16le"}, {"rate", cfg_.ark.output_sample_rate}}},
             {"voice", cfg_.ark.voice}}}}},
     };
     if (!cfg_.ark.system_role.empty()) {
@@ -440,13 +440,12 @@ bool ArkClient::SendSayHello() {
   if (cfg_.wakeup.say_hello.empty()) {
     return true;
   }
-  // 方舟 Realtime 没有独立 SayHello 事件，用一次极短的 response.create 说应答词。
+  // Seeduplex（duplex）不接受 response.create；主动开口走 conversation.item.create(input_text)，
+  // 服务端会自行生成语音回复。
   nlohmann::json ev = {
       {"event_id", NextEventId()},
-      {"type", "response.create"},
-      {"response",
-       {{"instructions", "只回复两个字：" + cfg_.wakeup.say_hello},
-        {"max_output_tokens", 64}}},
+      {"type", "conversation.item.create"},
+      {"item", {{"type", "input_text"}, {"text", "在吗"}}},
   };
   if (!Send(ev)) {
     kLog->warn("say hello failed");
@@ -507,7 +506,10 @@ void ArkClient::HandleEvent(const nlohmann::json& ev) {
   }
 
   if (type == "conversation.item.input_audio_transcription.completed") {
-    const std::string transcript = AsString(ev.value("transcript", nlohmann::json()));
+    std::string transcript = AsString(ev.value("text", nlohmann::json()));
+    if (transcript.empty()) {
+      transcript = AsString(ev.value("transcript", nlohmann::json()));
+    }
     if (!transcript.empty() && callbacks_.on_asr_final) {
       callbacks_.on_asr_final(transcript);
     }
