@@ -22,7 +22,7 @@ const auto kLog = xiaoai_plus::GetLogger("app");
 
 constexpr int kWakeupTimeoutSec = 60;
 constexpr int kWelcomeResponseTimeoutSec = 8;
-constexpr float kKwsThreshold = 0.20f;
+constexpr float kKwsThreshold = 0.10f;
 constexpr int kMinTriggerIntervalMs = 800;
 
 bool IsFarewellText(const std::string& text) {
