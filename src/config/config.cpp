@@ -182,6 +182,8 @@ Config load(const std::string& path) {
       const auto& kv = it->second;
       SetIfPresent(kv, "api_key", &cfg.ark.api_key);
       SetIfPresent(kv, "ws_url", &cfg.ark.ws_url);
+      SetIfPresent(kv, "auth_mode", &cfg.ark.auth_mode);
+      SetIfPresent(kv, "model_in_query", &cfg.ark.model_in_query);
       SetIfPresent(kv, "model", &cfg.ark.model);
       SetIfPresent(kv, "voice", &cfg.ark.voice);
       SetIfPresent(kv, "system_role", &cfg.ark.system_role);

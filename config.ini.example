@@ -1,9 +1,11 @@
 # 方舟 Realtime 直连（纯净版默认后端）
 [ark]
 backend = ark
-api_key = ark-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-ws_url = wss://ark.cn-beijing.volces.com/api/v3/realtime
-model = ep-xxxxxxxxxxxxxxxx-xxxxx
+# 豆包语音新版控制台 Key；方舟 Key 只能做文本，不能做实时语音
+api_key = your_doubao_voice_api_key
+ws_url = wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue
+auth_mode = x_api_key
+model = 1.2.6.1
 voice = zh_female_vv_jupiter_bigtts
 system_role = 你是豆包同学，是小爱音箱上的语音助手。
 speaking_style = 语气自然、友好、简洁。

@@ -120,9 +120,10 @@ std::string ArkClient::NextEventId() {
 std::string ArkClient::EndpointUrl() const {
   std::string url = cfg_.ark.ws_url;
   if (url.empty()) {
-    url = "wss://ark.cn-beijing.volces.com/api/v3/realtime";
+    url = "wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue";
   }
-  if (!cfg_.ark.model.empty() && url.find("model=") == std::string::npos) {
+  if (cfg_.ark.model_in_query && !cfg_.ark.model.empty() &&
+      url.find("model=") == std::string::npos) {
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "model=" + cfg_.ark.model;
   }
@@ -215,8 +216,14 @@ bool ArkClient::OpenConnection(std::chrono::milliseconds timeout) {
 
   auto ws = std::make_unique<ix::WebSocket>();
   ws->setUrl(url);
-  ws->setExtraHeaders({{"Authorization", "Bearer " + cfg_.ark.api_key},
-                       {"Content-Type", "application/json"}});
+  if (cfg_.ark.auth_mode == "bearer") {
+    ws->setExtraHeaders({{"Authorization", "Bearer " + cfg_.ark.api_key},
+                         {"Content-Type", "application/json"}});
+  } else {
+    // 豆包语音新版控制台用 X-Api-Key
+    ws->setExtraHeaders({{"X-Api-Key", cfg_.ark.api_key},
+                         {"Content-Type", "application/json"}});
+  }
 
   ix::SocketTLSOptions tls;
   tls.caFile = "NONE";

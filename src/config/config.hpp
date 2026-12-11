@@ -26,8 +26,11 @@ struct Realtime {
 // 火山方舟 Realtime 直连（API Key 鉴权，纯 JSON 事件）
 struct Ark {
   std::string api_key;
-  std::string ws_url{"wss://ark.cn-beijing.volces.com/api/v3/realtime"};
-  std::string model;                       // 接入点 ID 或模型 ID
+  // 端到端实时语音（Seeduplex）只在豆包语音侧；方舟没有 Realtime 语音端点
+  std::string ws_url{"wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue"};
+  std::string auth_mode{"x_api_key"};      // x_api_key | bearer
+  bool model_in_query{false};
+  std::string model{"1.2.6.1"};            // 实时语音模型版本，session.create 下发
   std::string voice{"zh_female_vv_jupiter_bigtts"};
   std::string system_role{"你是豆包同学，是小爱音箱上的语音助手。"};
   std::string speaking_style{"语气自然、友好、简洁。"};
