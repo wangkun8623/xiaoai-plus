@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace xiaoai_plus::config {
 
@@ -19,6 +21,32 @@ struct Realtime {
   std::string access_token;
   std::string secret_key;
   RealtimePreset preset;
+};
+
+// 火山方舟 Realtime 直连（API Key 鉴权，纯 JSON 事件）
+struct Ark {
+  std::string api_key;
+  std::string ws_url{"wss://ark.cn-beijing.volces.com/api/v3/realtime"};
+  std::string model;                       // 接入点 ID 或模型 ID
+  std::string voice{"zh_female_vv_jupiter_bigtts"};
+  std::string system_role{"你是豆包同学，是小爱音箱上的语音助手。"};
+  std::string speaking_style{"语气自然、友好、简洁。"};
+  std::string instructions;
+  int output_sample_rate{24000};
+  bool enable_input_transcription{true};
+};
+
+// 本地动作：灯控 / 原厂避让 / 米家下发
+struct Actions {
+  int led_listen{41};
+  int led_speak{3};
+  bool enable_led{true};
+  bool enable_oem_avoid{true};
+  bool enable_miot{true};
+  std::string miot_service{"miio"};
+  std::string miot_method{"miot_rpc"};
+  // 语音触发词 -> miot_rpc 原始 JSON，按出现顺序匹配
+  std::vector<std::pair<std::string, std::string>> miot_map;
 };
 
 struct AudioPreset {
@@ -51,7 +79,10 @@ struct BudgetPreset {
 };
 
 struct Config {
+  std::string backend{"openspeech"};  // openspeech | ark
   Realtime realtime;
+  Ark ark;
+  Actions actions;
   AudioPreset audio;
   Wakeup wakeup;
   BudgetPreset budget;

@@ -125,6 +125,18 @@ void SetIfPresent(const std::unordered_map<std::string, std::string>& kv, const 
   }
 }
 
+void SetIfPresent(const std::unordered_map<std::string, std::string>& kv, const std::string& key,
+                  bool* out) {
+  auto it = kv.find(key);
+  if (it == kv.end()) {
+    return;
+  }
+  std::string v = it->second;
+  std::transform(v.begin(), v.end(), v.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  *out = (v == "1" || v == "true" || v == "yes" || v == "on");
+}
+
 }  // namespace
 
 void Config::normalize() {
@@ -137,6 +149,11 @@ void Config::normalize() {
 }
 
 void Config::validate() const {
+  if (backend == "ark") {
+    if (ark.api_key.empty()) throw std::runtime_error("ark.api_key is required");
+    if (ark.model.empty()) throw std::runtime_error("ark.model is required");
+    return;
+  }
   if (realtime.app_id.empty()) throw std::runtime_error("realtime.app_id is required");
   if (realtime.access_token.empty()) {
     throw std::runtime_error("realtime.access_token is required");
@@ -161,6 +178,39 @@ Config load(const std::string& path) {
       SetIfPresent(kv, "speaking_style", &cfg.realtime.preset.speaking_style);
     }
 
+    if (auto it = sections.find("ark"); it != sections.end()) {
+      const auto& kv = it->second;
+      SetIfPresent(kv, "api_key", &cfg.ark.api_key);
+      SetIfPresent(kv, "ws_url", &cfg.ark.ws_url);
+      SetIfPresent(kv, "model", &cfg.ark.model);
+      SetIfPresent(kv, "voice", &cfg.ark.voice);
+      SetIfPresent(kv, "system_role", &cfg.ark.system_role);
+      SetIfPresent(kv, "speaking_style", &cfg.ark.speaking_style);
+      SetIfPresent(kv, "instructions", &cfg.ark.instructions);
+      SetIfPresent(kv, "output_sample_rate", &cfg.ark.output_sample_rate);
+      SetIfPresent(kv, "enable_input_transcription", &cfg.ark.enable_input_transcription);
+      SetIfPresent(kv, "backend", &cfg.backend);
+    }
+
+    if (auto it = sections.find("actions"); it != sections.end()) {
+      const auto& kv = it->second;
+      SetIfPresent(kv, "led_listen", &cfg.actions.led_listen);
+      SetIfPresent(kv, "led_speak", &cfg.actions.led_speak);
+      SetIfPresent(kv, "enable_led", &cfg.actions.enable_led);
+      SetIfPresent(kv, "enable_oem_avoid", &cfg.actions.enable_oem_avoid);
+      SetIfPresent(kv, "enable_miot", &cfg.actions.enable_miot);
+      SetIfPresent(kv, "miot_service", &cfg.actions.miot_service);
+      SetIfPresent(kv, "miot_method", &cfg.actions.miot_method);
+    }
+
+    if (auto it = sections.find("miot_map"); it != sections.end()) {
+      for (const auto& kv : it->second) {
+        if (!kv.first.empty() && !kv.second.empty()) {
+          cfg.actions.miot_map.emplace_back(kv.first, kv.second);
+        }
+      }
+    }
+
     if (auto it = sections.find("wakeup"); it != sections.end()) {
       const auto& kv = it->second;
       SetIfPresent(kv, "say_hello", &cfg.wakeup.say_hello);
@@ -170,6 +220,12 @@ Config load(const std::string& path) {
       const auto& kv = it->second;
       SetIfPresent(kv, "playback_gain", &cfg.audio.playback_gain);
     }
+  }
+
+  if (!cfg.ark.api_key.empty() &&
+      (cfg.backend.empty() || cfg.backend == "openspeech") &&
+      (cfg.realtime.app_id.empty() && cfg.realtime.access_token.empty())) {
+    cfg.backend = "ark";
   }
 
   cfg.normalize();

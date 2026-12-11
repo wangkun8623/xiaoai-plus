@@ -227,7 +227,14 @@ App::App(config::Config cfg) : cfg_(std::move(cfg)) {
   callbacks.on_user_activity = [this]() { OnUserActivity(); };
   callbacks.on_session_closed = [this](const std::string& reason) { OnSessionClosed(reason); };
   callbacks.on_chat_ended = [this]() { OnChatEnded(); };
-  client_ = std::make_unique<realtime::Client>(cfg_, callbacks);
+  actions_ = std::make_unique<actions::Actions>(cfg_.actions);
+  if (cfg_.backend == "ark") {
+    kLog->info("realtime backend: ark ({} / {})", cfg_.ark.ws_url, cfg_.ark.model);
+    client_ = std::make_unique<realtime::ArkClient>(cfg_, callbacks);
+  } else {
+    kLog->info("realtime backend: openspeech");
+    client_ = std::make_unique<realtime::Client>(cfg_, callbacks);
+  }
 
   player_->SetOnChunkPlayed([this](const std::vector<uint8_t>&) {
     OnPlaybackChunkPlayed();
@@ -237,6 +244,8 @@ App::App(config::Config cfg) : cfg_(std::move(cfg)) {
 App::~App() { Stop(); }
 
 bool App::Run() {
+  // 启动即回到待机：灭灯 + 恢复原厂监听，避免上次异常退出留下静音状态
+  if (actions_) actions_->OnIdle();
   kLog->info(
       cfg_.audio.input_device, cfg_.audio.sample_rate, cfg_.audio.channels,
       cfg_.audio.bits_per_sample, cfg_.audio.buffer_size, cfg_.audio.period_size,
@@ -568,6 +577,13 @@ void App::OnPlaybackChunkPlayed() {
 }
 
 void App::OnSetAiSpeaking(bool is_speaking) {
+  if (actions_) {
+    if (is_speaking) {
+      actions_->OnSpeak();
+    } else {
+      actions_->OnListen();
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(mu_);
     is_ai_speaking_ = is_speaking;
@@ -591,6 +607,7 @@ void App::OnAsrFinal(const std::string& text) {
     std::lock_guard<std::mutex> lock(mu_);
     BeginFarewellStateLocked();
   }
+  if (actions_) actions_->TryVoiceDispatch(text);
 }
 
 void App::OnUserActivity() {
@@ -633,6 +650,7 @@ void App::OnSessionClosed(const std::string& reason) {
   if (gate_) {
     gate_->Disarm(reason);
   }
+  if (actions_) actions_->OnIdle();
 }
 
 void App::OnChatEnded() {
@@ -651,6 +669,7 @@ void App::OnChatEnded() {
 
 void App::OnArm(const std::string& reason) {
   kLog->info("gate armed: {}", reason);
+  if (actions_) actions_->OnListen();
   InterruptPlayback();
 
   {
@@ -782,6 +801,7 @@ void App::InterruptPlayback() {
   if (rc != 0) {
     kLog->warn("mphelper pause failed: rc={}", rc);
   }
+  if (actions_) actions_->OnListen();
 }
 
 }  // namespace xiaoai_plus::app

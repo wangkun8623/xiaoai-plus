@@ -1,0 +1,544 @@
+#include "realtime/client_ark.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <system_error>
+#include <thread>
+
+#include <nlohmann/json.hpp>
+
+#include "common/log.hpp"
+
+namespace xiaoai_plus::realtime {
+
+namespace {
+
+const auto kLog = xiaoai_plus::GetLogger("ark");
+
+const char kB64Chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string Base64Encode(const std::vector<uint8_t>& in) {
+  std::string out;
+  out.reserve(((in.size() + 2) / 3) * 4);
+  size_t i = 0;
+  while (i + 2 < in.size()) {
+    const uint32_t v = (static_cast<uint32_t>(in[i]) << 16) |
+                       (static_cast<uint32_t>(in[i + 1]) << 8) | in[i + 2];
+    out.push_back(kB64Chars[(v >> 18) & 0x3F]);
+    out.push_back(kB64Chars[(v >> 12) & 0x3F]);
+    out.push_back(kB64Chars[(v >> 6) & 0x3F]);
+    out.push_back(kB64Chars[v & 0x3F]);
+    i += 3;
+  }
+  const size_t rest = in.size() - i;
+  if (rest == 1) {
+    const uint32_t v = static_cast<uint32_t>(in[i]) << 16;
+    out.push_back(kB64Chars[(v >> 18) & 0x3F]);
+    out.push_back(kB64Chars[(v >> 12) & 0x3F]);
+    out.push_back('=');
+    out.push_back('=');
+  } else if (rest == 2) {
+    const uint32_t v = (static_cast<uint32_t>(in[i]) << 16) |
+                       (static_cast<uint32_t>(in[i + 1]) << 8);
+    out.push_back(kB64Chars[(v >> 18) & 0x3F]);
+    out.push_back(kB64Chars[(v >> 12) & 0x3F]);
+    out.push_back(kB64Chars[(v >> 6) & 0x3F]);
+    out.push_back('=');
+  }
+  return out;
+}
+
+int B64Value(char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+
+std::vector<uint8_t> Base64Decode(const std::string& in) {
+  std::vector<uint8_t> out;
+  out.reserve(in.size() * 3 / 4);
+  uint32_t acc = 0;
+  int bits = 0;
+  for (char c : in) {
+    const int v = B64Value(c);
+    if (v < 0) continue;
+    acc = (acc << 6) | static_cast<uint32_t>(v);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<uint8_t>((acc >> bits) & 0xFF));
+    }
+  }
+  return out;
+}
+
+// PCM16 单声道线性重采样：服务端 24k 输出 → 本地播放 16k。
+std::vector<uint8_t> ResamplePcm16(const std::vector<uint8_t>& in, int from_rate, int to_rate) {
+  if (in.size() < 4 || from_rate == to_rate || from_rate <= 0 || to_rate <= 0) {
+    return in;
+  }
+  const size_t in_frames = in.size() / 2;
+  if (in_frames < 2) {
+    return in;
+  }
+  const size_t out_frames = static_cast<size_t>(std::llround(
+      static_cast<double>(in_frames) * static_cast<double>(to_rate) / from_rate));
+  std::vector<uint8_t> out(out_frames * 2);
+  const int16_t* src = reinterpret_cast<const int16_t*>(in.data());
+  int16_t* dst = reinterpret_cast<int16_t*>(out.data());
+  const double step = static_cast<double>(from_rate) / static_cast<double>(to_rate);
+  for (size_t i = 0; i < out_frames; ++i) {
+    const double pos = static_cast<double>(i) * step;
+    const size_t idx = static_cast<size_t>(pos);
+    const double frac = pos - static_cast<double>(idx);
+    const int16_t a = src[std::min(idx, in_frames - 1)];
+    const int16_t b = src[std::min(idx + 1, in_frames - 1)];
+    dst[i] = static_cast<int16_t>(std::lround(a + (b - a) * frac));
+  }
+  return out;
+}
+
+bool AsBool(const nlohmann::json& v) { return v.is_boolean() && v.get<bool>(); }
+
+std::string AsString(const nlohmann::json& v) { return v.is_string() ? v.get<std::string>() : ""; }
+
+}  // namespace
+
+ArkClient::ArkClient(config::Config cfg, Callbacks callbacks)
+    : cfg_(std::move(cfg)), callbacks_(std::move(callbacks)) {}
+
+ArkClient::~ArkClient() { Stop(); }
+
+std::string ArkClient::NextEventId() {
+  return "evt-" + std::to_string(++event_seq_);
+}
+
+std::string ArkClient::EndpointUrl() const {
+  std::string url = cfg_.ark.ws_url;
+  if (url.empty()) {
+    url = "wss://ark.cn-beijing.volces.com/api/v3/realtime";
+  }
+  if (!cfg_.ark.model.empty() && url.find("model=") == std::string::npos) {
+    url += (url.find('?') == std::string::npos ? "?" : "&");
+    url += "model=" + cfg_.ark.model;
+  }
+  return url;
+}
+
+bool ArkClient::Start() {
+  bool expected = false;
+  if (!running_.compare_exchange_strong(expected, true)) {
+    return true;
+  }
+
+  sender_thread_ = std::thread([this]() {
+    while (running_.load()) {
+      std::vector<uint8_t> chunk;
+      {
+        std::unique_lock<std::mutex> lock(audio_mu_);
+        audio_cv_.wait(lock, [this]() { return !running_.load() || !audio_queue_.empty(); });
+        if (!running_.load()) {
+          break;
+        }
+        chunk = std::move(audio_queue_.front());
+        audio_queue_.pop_front();
+      }
+      {
+        std::lock_guard<std::mutex> lock(conn_mu_);
+        if (!ws_open_ || !session_ready_) {
+          continue;
+        }
+      }
+      nlohmann::json ev = {
+          {"event_id", NextEventId()},
+          {"type", "input_audio_buffer.append"},
+          {"audio", Base64Encode(chunk)},
+      };
+      if (!Send(ev)) {
+        kLog->warn("append audio failed, chunk dropped");
+      }
+    }
+  });
+
+  return true;
+}
+
+void ArkClient::Stop() {
+  if (!running_.exchange(false)) {
+    return;
+  }
+  audio_cv_.notify_all();
+  conn_cv_.notify_all();
+  CloseConnection();
+  if (sender_thread_.joinable()) {
+    sender_thread_.join();
+  }
+}
+
+bool ArkClient::Send(const nlohmann::json& event) {
+  std::lock_guard<std::mutex> lock(write_mu_);
+  ix::WebSocket* ws = nullptr;
+  {
+    std::lock_guard<std::mutex> conn_lock(conn_mu_);
+    if (!ws_) {
+      return false;
+    }
+    ws = ws_.get();
+  }
+  try {
+    const std::string text = event.dump();
+    return ws->send(text).success;
+  } catch (const std::exception& e) {
+    kLog->warn("send failed: {}", e.what());
+    return false;
+  }
+}
+
+bool ArkClient::EnsureConnection(std::chrono::milliseconds timeout) {
+  {
+    std::lock_guard<std::mutex> lock(conn_mu_);
+    if (ws_ && ws_open_) {
+      return true;
+    }
+  }
+  CloseConnection();
+  return OpenConnection(timeout);
+}
+
+bool ArkClient::OpenConnection(std::chrono::milliseconds timeout) {
+  const std::string url = EndpointUrl();
+  kLog->info("connecting to {}", url);
+
+  auto ws = std::make_unique<ix::WebSocket>();
+  ws->setUrl(url);
+  ws->setExtraHeaders({{"Authorization", "Bearer " + cfg_.ark.api_key},
+                       {"Content-Type", "application/json"}});
+
+  ix::SocketTLSOptions tls;
+  tls.caFile = "NONE";
+  ws->setTLSOptions(tls);
+
+  ws->setOnMessageCallback([this](const ix::WebSocketMessagePtr& msg) {
+    if (msg->type == ix::WebSocketMessageType::Open) {
+      {
+        std::lock_guard<std::mutex> lock(conn_mu_);
+        ws_open_ = true;
+      }
+      conn_cv_.notify_all();
+      kLog->info("websocket open");
+      return;
+    }
+
+    if (msg->type == ix::WebSocketMessageType::Close ||
+        msg->type == ix::WebSocketMessageType::Error) {
+      if (msg->type == ix::WebSocketMessageType::Error) {
+        kLog->warn("ws error: {} (http={})", msg->errorInfo.reason, msg->errorInfo.http_status);
+      }
+      bool had_session = false;
+      {
+        std::lock_guard<std::mutex> lock(conn_mu_);
+        ws_open_ = false;
+        had_session = session_ready_;
+        session_ready_ = false;
+      }
+      conn_cv_.notify_all();
+      if (had_session && callbacks_.on_session_closed) {
+        callbacks_.on_session_closed("connection_lost");
+      }
+      return;
+    }
+
+    if (msg->type == ix::WebSocketMessageType::Message) {
+      if (msg->binary) {
+        kLog->warn("unexpected binary frame ({} bytes), ignored", msg->str.size());
+        return;
+      }
+      OnTextMessage(msg->str);
+    }
+  });
+
+  {
+    std::lock_guard<std::mutex> lock(conn_mu_);
+    ws_open_ = false;
+    ws_ = std::move(ws);
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(write_mu_);
+    // 保证 ws_ 已就位，避免发送线程空指针
+  }
+
+  ix::WebSocket* raw = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(conn_mu_);
+    raw = ws_.get();
+  }
+  raw->start();
+
+  std::unique_lock<std::mutex> lock(conn_mu_);
+  const auto wait_timeout = std::min(timeout, std::chrono::milliseconds(8000));
+  if (!conn_cv_.wait_for(lock, wait_timeout, [this] { return ws_open_; })) {
+    lock.unlock();
+    kLog->error("websocket open timeout");
+    CloseConnection();
+    return false;
+  }
+  return true;
+}
+
+void ArkClient::CloseConnection() {
+  std::unique_ptr<ix::WebSocket> ws;
+  {
+    std::lock_guard<std::mutex> lock(conn_mu_);
+    ws_open_ = false;
+    session_ready_ = false;
+    session_id_.clear();
+    ws = std::move(ws_);
+  }
+  if (ws) {
+    try {
+      ws->stop();
+    } catch (...) {
+      kLog->warn("ws stop failed");
+    }
+  }
+}
+
+bool ArkClient::StartSession(std::chrono::milliseconds timeout) {
+  {
+    std::lock_guard<std::mutex> lock(conn_mu_);
+    if (session_ready_) {
+      return true;
+    }
+  }
+
+  if (!running_.load()) {
+    return false;
+  }
+
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  auto remaining = [&deadline]() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) return std::chrono::milliseconds{0};
+    return std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+  };
+
+  for (int attempt = 0; attempt < 2 && running_.load(); ++attempt) {
+    const auto connect_timeout = remaining();
+    if (connect_timeout.count() <= 0) {
+      return false;
+    }
+    if (!EnsureConnection(connect_timeout)) {
+      kLog->error("start session failed: connection not ready");
+      return false;
+    }
+
+    nlohmann::json session = {
+        {"model", cfg_.ark.model},
+        {"modalities", {"text", "audio"}},
+        {"instructions", cfg_.ark.instructions},
+        {"audio",
+         {{"input",
+           {{"format", {{"type", "pcm"}, {"rate", cfg_.audio.sample_rate}}},
+            {"transcription", {{"enabled", cfg_.ark.enable_input_transcription}}}}},
+          {"output",
+           {{"format", {{"type", "pcm"}, {"rate", cfg_.ark.output_sample_rate}}},
+            {"voice", cfg_.ark.voice}}}}},
+    };
+    if (!cfg_.ark.system_role.empty()) {
+      session["instructions"] = cfg_.ark.system_role + "\n" + cfg_.ark.speaking_style;
+    }
+
+    const nlohmann::json create_event = {
+        {"event_id", NextEventId()},
+        {"type", "session.create"},
+        {"session", session},
+    };
+    if (!Send(create_event)) {
+      kLog->error("start session failed: send session.create failed");
+      CloseConnection();
+      continue;
+    }
+
+    std::unique_lock<std::mutex> lock(conn_mu_);
+    const auto wait_timeout = remaining();
+    if (wait_timeout.count() <= 0) {
+      return false;
+    }
+    const bool ok = conn_cv_.wait_for(lock, wait_timeout, [this] { return session_ready_ || !ws_open_; });
+    if (!ok || !session_ready_) {
+      lock.unlock();
+      kLog->error("start session failed: no session.created before timeout");
+      CloseConnection();
+      continue;
+    }
+    kLog->info("session ready: sid={}", session_id_);
+    return true;
+  }
+  return false;
+}
+
+bool ArkClient::FinishSession(std::chrono::milliseconds timeout) {
+  bool had = false;
+  {
+    std::lock_guard<std::mutex> lock(conn_mu_);
+    had = session_ready_;
+  }
+  if (!had) {
+    CloseConnection();
+    return true;
+  }
+
+  Send(nlohmann::json{{"event_id", NextEventId()}, {"type", "session.close"}});
+
+  {
+    std::unique_lock<std::mutex> lock(conn_mu_);
+    conn_cv_.wait_for(lock, std::min(timeout, std::chrono::milliseconds(1500)),
+                      [this] { return session_ready_ == false; });
+  }
+  CloseConnection();
+  if (callbacks_.on_session_closed) {
+    callbacks_.on_session_closed("session_finished");
+  }
+  return true;
+}
+
+bool ArkClient::EnqueueAudio(const std::vector<uint8_t>& chunk) {
+  if (chunk.empty()) return true;
+  std::lock_guard<std::mutex> lock(audio_mu_);
+  if (static_cast<int>(audio_queue_.size()) >= cfg_.budget.input_queue_frames) {
+    return false;
+  }
+  audio_queue_.emplace_back(chunk);
+  audio_cv_.notify_one();
+  return true;
+}
+
+bool ArkClient::EnqueueAudio(std::vector<uint8_t>&& chunk) {
+  if (chunk.empty()) return true;
+  std::lock_guard<std::mutex> lock(audio_mu_);
+  if (static_cast<int>(audio_queue_.size()) >= cfg_.budget.input_queue_frames) {
+    return false;
+  }
+  audio_queue_.push_back(std::move(chunk));
+  audio_cv_.notify_one();
+  return true;
+}
+
+bool ArkClient::SendSayHello() {
+  if (cfg_.wakeup.say_hello.empty()) {
+    return true;
+  }
+  // 方舟 Realtime 没有独立 SayHello 事件，用一次极短的 response.create 说应答词。
+  nlohmann::json ev = {
+      {"event_id", NextEventId()},
+      {"type", "response.create"},
+      {"response",
+       {{"instructions", "只回复两个字：" + cfg_.wakeup.say_hello},
+        {"max_output_tokens", 64}}},
+  };
+  if (!Send(ev)) {
+    kLog->warn("say hello failed");
+    return false;
+  }
+  return true;
+}
+
+void ArkClient::OnTextMessage(const std::string& text) {
+  nlohmann::json ev;
+  try {
+    ev = nlohmann::json::parse(text);
+  } catch (const std::exception& e) {
+    kLog->warn("bad json frame: {}", e.what());
+    return;
+  }
+  HandleEvent(ev);
+}
+
+void ArkClient::HandleEvent(const nlohmann::json& ev) {
+  const std::string type = AsString(ev.value("type", nlohmann::json()));
+  if (type.empty()) {
+    return;
+  }
+
+  if (type == "session.created" || type == "session.updated") {
+    {
+      std::lock_guard<std::mutex> lock(conn_mu_);
+      session_ready_ = true;
+      if (ev.contains("session") && ev["session"].contains("id")) {
+        session_id_ = AsString(ev["session"]["id"]);
+      }
+    }
+    conn_cv_.notify_all();
+    kLog->info("{} ok", type);
+    return;
+  }
+
+  if (type == "response.created" || type == "response.output_audio.started") {
+    if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(true);
+    return;
+  }
+
+  if (type == "response.output_audio.delta") {
+    OnOutputAudio(AsString(ev.value("delta", nlohmann::json())));
+    return;
+  }
+
+  if (type == "response.output_audio.done" || type == "response.audio.done") {
+    if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(false);
+    return;
+  }
+
+  if (type == "response.done") {
+    if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(false);
+    if (callbacks_.on_chat_ended) callbacks_.on_chat_ended();
+    return;
+  }
+
+  if (type == "conversation.item.input_audio_transcription.completed") {
+    const std::string transcript = AsString(ev.value("transcript", nlohmann::json()));
+    if (!transcript.empty() && callbacks_.on_asr_final) {
+      callbacks_.on_asr_final(transcript);
+    }
+    return;
+  }
+
+  if (type == "input_audio_buffer.speech_started") {
+    if (callbacks_.on_user_activity) callbacks_.on_user_activity();
+    return;
+  }
+
+  if (type == "error") {
+    std::string message = "unknown";
+    if (ev.contains("error")) {
+      message = ev["error"].dump();
+    }
+    kLog->warn("server error: {}", message);
+    return;
+  }
+
+  // 其余事件（transcription delta、speech_stopped 等）不参与控制逻辑
+}
+
+void ArkClient::OnOutputAudio(const std::string& base64_pcm) {
+  if (base64_pcm.empty()) {
+    return;
+  }
+  auto pcm = Base64Decode(base64_pcm);
+  if (pcm.empty()) {
+    return;
+  }
+  if (cfg_.ark.output_sample_rate > 0 &&
+      cfg_.ark.output_sample_rate != cfg_.audio.sample_rate) {
+    pcm = ResamplePcm16(pcm, cfg_.ark.output_sample_rate, cfg_.audio.sample_rate);
+  }
+  if (callbacks_.on_audio) {
+    callbacks_.on_audio(pcm);
+  }
+}
+
+}  // namespace xiaoai_plus::realtime

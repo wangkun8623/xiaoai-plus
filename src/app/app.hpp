@@ -14,6 +14,8 @@
 #include "config/config.hpp"
 #include "audio/aec_webrtc.hpp"
 #include "realtime/client.hpp"
+#include "realtime/client_ark.hpp"
+#include "actions/actions.hpp"
 #include "wakeup/gate.hpp"
 #include "wakeup/local_listener.hpp"
 #include "wakeup/trigger.hpp"
@@ -70,7 +72,8 @@ class App {
 
   std::unique_ptr<audio::ArecordRecorder> recorder_;
   std::unique_ptr<audio::AplayPlayer> player_;
-  std::unique_ptr<realtime::Client> client_;
+  std::unique_ptr<realtime::IRealtimeClient> client_;
+  std::unique_ptr<actions::Actions> actions_;
   std::unique_ptr<dsp::AecWebrtc> aec_;
 
   std::unique_ptr<wakeup::Gate> gate_;

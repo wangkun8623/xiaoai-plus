@@ -107,6 +107,8 @@ add_library(xiaoai_plus_core
   src/config/config.cpp
   src/audio/aec_webrtc.cpp
   src/realtime/client.cpp
+  src/realtime/client_ark.cpp
+  src/actions/actions.cpp
   src/realtime/frame_codec.cpp
   src/wakeup/gate.cpp
   src/wakeup/trigger.cpp

@@ -16,31 +16,25 @@
 
 #include "config/config.hpp"
 #include "realtime/frame_codec.hpp"
+#include "realtime/iclient.hpp"
 
 namespace xiaoai_plus::realtime {
 
-class Client {
+class Client : public IRealtimeClient {
  public:
-  struct Callbacks {
-    std::function<void(const std::vector<uint8_t>&)> on_audio;
-    std::function<void(bool)> on_set_ai_speaking;
-    std::function<void(const std::string&)> on_asr_final;
-    std::function<void()> on_user_activity;
-    std::function<void(const std::string&)> on_session_closed;
-    std::function<void()> on_chat_ended;
-  };
+  using Callbacks = realtime::Callbacks;
 
   explicit Client(config::Config cfg, Callbacks callbacks);
-  ~Client();
+  ~Client() override;
 
-  bool Start();
-  void Stop();
+  bool Start() override;
+  void Stop() override;
 
-  bool StartSession(std::chrono::milliseconds timeout = std::chrono::seconds(10));
-  bool FinishSession(std::chrono::milliseconds timeout = std::chrono::seconds(2));
-  bool EnqueueAudio(const std::vector<uint8_t>& chunk);
-  bool EnqueueAudio(std::vector<uint8_t>&& chunk);
-  bool SendSayHello();
+  bool StartSession(std::chrono::milliseconds timeout = std::chrono::seconds(10)) override;
+  bool FinishSession(std::chrono::milliseconds timeout = std::chrono::seconds(2)) override;
+  bool EnqueueAudio(const std::vector<uint8_t>& chunk) override;
+  bool EnqueueAudio(std::vector<uint8_t>&& chunk) override;
+  bool SendSayHello() override;
 
  private:
   bool EnsureConnection(std::chrono::milliseconds timeout);
