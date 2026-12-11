@@ -21,7 +21,7 @@ namespace {
 const auto kLog = xiaoai_plus::GetLogger("app");
 
 constexpr int kWakeupTimeoutSec = 60;
-constexpr int kWelcomeResponseTimeoutSec = 8;
+constexpr int kWelcomeResponseTimeoutSec = 20;
 constexpr float kKwsThreshold = 0.10f;
 constexpr int kMinTriggerIntervalMs = 800;
 
@@ -577,6 +577,10 @@ void App::OnPlaybackChunkPlayed() {
 }
 
 void App::OnSetAiSpeaking(bool is_speaking) {
+  if (is_speaking) {
+    // 模型已开口说话：欢迎超时不再生效，避免回答被 8s 计时中断
+    CancelWelcomeTimer();
+  }
   if (actions_) {
     if (is_speaking) {
       actions_->OnSpeak();
@@ -600,6 +604,7 @@ void App::OnSetAiSpeaking(bool is_speaking) {
 }
 
 void App::OnAsrFinal(const std::string& text) {
+  CancelWelcomeTimer();
   if (gate_ && gate_->step() == wakeup::Step::kActive) {
     gate_->RefreshTimeout();
   }
