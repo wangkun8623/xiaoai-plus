@@ -37,9 +37,6 @@ class LocalListener {
  private:
   Config cfg_;
   std::mutex mu_;
-  // 保护 kws_engine：AcceptPcm 在采集线程跑，Reset 可能来自收尾线程，
-  // 两边同时碰同一个 OnlineStream 会直接段错误（实测 dmesg 有 user-space 异常）。
-  std::mutex engine_mu_;
   std::chrono::steady_clock::time_point last_trigger_{};
   std::chrono::steady_clock::time_point last_drop_log_{};
   bool closed_{false};
