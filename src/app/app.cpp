@@ -26,18 +26,12 @@ constexpr float kKwsThreshold = 0.10f;
 constexpr int kMinTriggerIntervalMs = 800;
 
 bool IsFarewellText(const std::string& text) {
-  static const char* kFarewellWords[] = {"再见", "拜拜", "退下", "退出", "告辞"};
-  for (const char* w : kFarewellWords) {
-    if (text.find(w) != std::string::npos) {
-      return true;
-    }
-  }
-  std::string lower;
-  lower.reserve(text.size());
-  for (char ch : text) {
-    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-  }
-  return lower.find("bye") != std::string::npos;
+  // 纯净版：关闭「说再见自动挂断」逻辑。
+  // 原实现在 player 回调线程里调用 client_->FinishSession()，与网络线程
+  // 并发关闭连接，实机在 OH2P 上稳定触发 SIGSEGV（进程直接消失、灯长亮）。
+  // 保留函数签名，行为恒为 false，避免改动上层调用点。
+  (void)text;
+  return false;
 }
 
 struct EchoStats {
