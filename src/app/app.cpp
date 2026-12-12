@@ -508,7 +508,12 @@ void App::OnInputAudio(const std::vector<uint8_t>& chunk) {
       if (v > kws_peak) kws_peak = v;
     }
   }
-  if (kws_peak < kKwsSilencePeak) {
+  const bool silence_gate_on = cfg_.audio.kws_silence_gate;
+  if (!silence_gate_on) {
+    kws_was_silent_ = false;
+    kws_silent_chunks_ = 0;
+  }
+  if (silence_gate_on && kws_peak < kKwsSilencePeak) {
     if (kws_silent_chunks_ < kKwsSilenceChunks) ++kws_silent_chunks_;
   } else {
     if (kws_was_silent_ && kws_listener_) {

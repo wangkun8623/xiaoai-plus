@@ -63,6 +63,9 @@ struct AudioPreset {
   float playback_gain{1.0f};
   bool enable_aec{true};
   bool kws_agc{true};
+  // 静音门控默认关闭：阈值必须高于房间底噪才生效，而底噪又随环境变化，
+  // 设高了会把小声呼叫的唤醒词一起丢掉，风险大于收益。需要时可在配置里开。
+  bool kws_silence_gate{false};
 };
 using Audio = AudioPreset;
 
