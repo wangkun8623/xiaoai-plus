@@ -20,12 +20,14 @@ namespace {
 
 const auto kLog = xiaoai_plus::GetLogger("app");
 
-constexpr int kWakeupTimeoutSec = 60;
+constexpr int kWakeupTimeoutSec = 20;
 constexpr int kWelcomeResponseTimeoutSec = 20;
 // 用户已开口但一直拿不到 ASR 结果/回答时的兜底超时（秒）
 constexpr int kNoResponseTimeoutSec = 12;
 // 已拿到 ASR 文本但模型一直没开口时的兜底超时（秒）
 constexpr int kNoAnswerTimeoutSec = 15;
+// 回答播完后等一小段再收会话，避免尾音被截断
+constexpr int kTurnCloseDelayMs = 700;
 constexpr float kKwsThreshold = 0.06f;
 constexpr int kMinTriggerIntervalMs = 800;
 
@@ -572,6 +574,7 @@ void App::OnPlaybackChunkPlayed() {
     }
   }
   TryFinalizeFarewell();
+  TryFinalizeTurn();
 }
 
 void App::OnSetAiSpeaking(bool is_speaking) {
@@ -598,6 +601,7 @@ void App::OnSetAiSpeaking(bool is_speaking) {
   }
   if (!is_speaking) {
     TryFinalizeFarewell();
+    TryFinalizeTurn();
   }
 }
 
@@ -671,12 +675,34 @@ void App::OnChatEnded() {
   }
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (!farewell_pending_) {
-      return;
+    if (farewell_pending_) {
+      farewell_chat_ended_ = true;
+    } else {
+      // 单轮模式：这一轮回答已结束，等音频播完就关会话回待机
+      turn_done_pending_ = true;
     }
-    farewell_chat_ended_ = true;
   }
   TryFinalizeFarewell();
+  TryFinalizeTurn();
+}
+
+void App::TryFinalizeTurn() {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!turn_done_pending_) {
+      return;
+    }
+    if (is_ai_speaking_ || pending_playback_chunks_ > 0) {
+      return;
+    }
+    turn_done_pending_ = false;
+  }
+  kLog->info("turn done: closing session");
+  // 稍等一会儿再收，避免最后一个音频块被截断
+  std::thread([this]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(kTurnCloseDelayMs));
+    FinishSessionAndDisarm("turn_done");
+  }).detach();
 }
 
 void App::OnArm(const std::string& reason) {
@@ -687,6 +713,7 @@ void App::OnArm(const std::string& reason) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     ResetFarewellStateLocked();
+    turn_done_pending_ = false;
   }
 
   if (!client_ || !gate_) {
@@ -759,6 +786,7 @@ void App::FinishSessionAndDisarm(const std::string& reason) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     ResetFarewellStateLocked();
+    turn_done_pending_ = false;
   }
   // 顺序很重要：先把门控放回 idle、把灯关掉，再做可能阻塞的会话关闭。
   // 原实现先 FinishSession(2s) 再 Disarm，实测在 OH2P 上门控会一直卡在 active

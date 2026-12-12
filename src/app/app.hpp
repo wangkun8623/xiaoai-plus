@@ -55,6 +55,7 @@ class App {
   void OnSessionClosed(const std::string& reason);
   void OnChatEnded();
   void TryFinalizeFarewell();
+  void TryFinalizeTurn();
   void ResetFarewellStateLocked();
   void BeginFarewellStateLocked();
 
@@ -83,6 +84,8 @@ class App {
   std::mutex mu_;
   bool is_ai_speaking_{false};
   bool farewell_pending_{false};
+  // 单轮模式：回答播完后自动收会话，避免孩子聊天时一直插话
+  bool turn_done_pending_{false};
   bool farewell_chat_ended_{false};
   bool farewell_tts_started_{false};
   size_t pending_playback_chunks_{0};
