@@ -26,12 +26,17 @@ void LocalListener::AcceptPcm(const std::vector<uint8_t>& chunk) {
 
   if (need_reset_) {
     need_reset_ = false;
+    std::lock_guard<std::mutex> engine_lock(engine_mu_);
     cfg_.kws_engine->Reset();
     kLog->info("kws stream reset after gap");
   }
 
-  auto hit = cfg_.kws_engine->AcceptPcm16(chunk.data(), chunk.size(), cfg_.sample_rate,
-                                          cfg_.channels, cfg_.bit_depth);
+  std::optional<KwsHit> hit;
+  {
+    std::lock_guard<std::mutex> engine_lock(engine_mu_);
+    hit = cfg_.kws_engine->AcceptPcm16(chunk.data(), chunk.size(), cfg_.sample_rate,
+                                       cfg_.channels, cfg_.bit_depth);
+  }
   if (!hit.has_value()) {
     return;
   }
@@ -64,16 +69,22 @@ void LocalListener::AcceptPcm(const std::vector<uint8_t>& chunk) {
 }
 
 void LocalListener::ResetEngine() {
-  std::lock_guard<std::mutex> lock(mu_);
-  need_reset_ = false;
+  std::lock_guard<std::mutex> engine_lock(engine_mu_);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    need_reset_ = false;
+  }
   if (cfg_.kws_engine) {
     cfg_.kws_engine->Reset();
   }
 }
 
 void LocalListener::Close() {
-  std::lock_guard<std::mutex> lock(mu_);
-  closed_ = true;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    closed_ = true;
+  }
+  std::lock_guard<std::mutex> engine_lock(engine_mu_);
   if (cfg_.kws_engine) {
     cfg_.kws_engine->Reset();
   }
