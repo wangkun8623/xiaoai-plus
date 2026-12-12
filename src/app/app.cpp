@@ -28,7 +28,7 @@ constexpr int kNoResponseTimeoutSec = 12;
 constexpr int kNoAnswerTimeoutSec = 15;
 // 回答播完后等一小段再收会话，避免尾音被截断
 constexpr int kTurnCloseDelayMs = 700;
-constexpr float kKwsThreshold = 0.06f;
+constexpr float kKwsThreshold = 0.05f;
 constexpr int kMinTriggerIntervalMs = 800;
 
 bool IsFarewellText(const std::string& text) {

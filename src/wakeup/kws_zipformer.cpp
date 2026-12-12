@@ -34,8 +34,8 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.num_threads = 4;
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
-          c.keywords_score = 1.8f;
-          c.num_trailing_blanks = 2;
+          c.keywords_score = 3.5f;  // 关键词加权：真实人声命中率的关键旋钮（1.8 会漏）
+          c.num_trailing_blanks = 1;
           c.max_active_paths = 16;
           c.keywords_file = cfg.keywords_file;
           auto s = sherpa_onnx::cxx::KeywordSpotter::Create(c);
