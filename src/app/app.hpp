@@ -98,6 +98,8 @@ class App {
   std::vector<uint8_t> capture_mono_buf_;
   std::vector<uint8_t> kws_mono_buf_;
   audio::KwsAgc kws_agc_;
+  int kws_silent_chunks_{0};
+  bool kws_was_silent_{false};
   std::vector<uint8_t> reverse_ref_buf_;
 
   std::atomic<bool> running_{false};

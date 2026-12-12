@@ -31,6 +31,9 @@ constexpr int kNoAnswerTimeoutSec = 15;
 constexpr int kTurnCloseDelayMs = 700;
 constexpr float kKwsThreshold = 0.05f;
 constexpr int kMinTriggerIntervalMs = 800;
+// KWS 静音门控：单块 90 ms，连续 8 块（约 0.72 s）峰值低于阈值就停推理。
+constexpr int kKwsSilencePeak = 500;
+constexpr int kKwsSilenceChunks = 8;
 
 bool IsFarewellText(const std::string& text) {
   // 纯净版：关闭「说再见自动挂断」逻辑。
@@ -492,12 +495,37 @@ void App::OnInputAudio(const std::vector<uint8_t>& chunk) {
   if (aec_ && !reverse_ref_buf_.empty()) {
     aec_->AnalyzeReverseStream(reverse_ref_buf_.data(), reverse_ref_buf_.size());
   }
-  if (cfg_.audio.kws_agc) {
-    auto* kws_pcm = reinterpret_cast<int16_t*>(kws_mono_buf_.data());
-    kws_agc_.Process(kws_pcm, kws_mono_buf_.size() / sizeof(int16_t));
+  // 静音门控：sherpa 流式推理在 4xA7 上很吃 CPU（load 长期 7~10），
+  // 房间静音时仍逐帧解码会拖慢真实人声的响应、造成漏唤醒。
+  // 这里用 AGC 之前的原始能量判断，连续约 0.7 s 无人声就跳过错帧推理；
+  // 一旦重新出现能量，先 Reset 解码流再恢复，避免把静音段和话音拼在一起。
+  int16_t kws_peak = 0;
+  {
+    const auto* p = reinterpret_cast<const int16_t*>(kws_mono_buf_.data());
+    const size_t n_samples = kws_mono_buf_.size() / sizeof(int16_t);
+    for (size_t i = 0; i < n_samples; ++i) {
+      const auto v = static_cast<int16_t>(std::abs(p[i]) > 32767 ? 32767 : std::abs(p[i]));
+      if (v > kws_peak) kws_peak = v;
+    }
   }
-  if (kws_listener_) {
-    kws_listener_->AcceptPcm(kws_mono_buf_);
+  if (kws_peak < kKwsSilencePeak) {
+    if (kws_silent_chunks_ < kKwsSilenceChunks) ++kws_silent_chunks_;
+  } else {
+    if (kws_was_silent_ && kws_listener_) {
+      kws_listener_->ResetEngine();
+      kLog->info("kws resume after silence ({} chunks skipped)", kws_silent_chunks_);
+    }
+    kws_silent_chunks_ = 0;
+  }
+  kws_was_silent_ = (kws_silent_chunks_ >= kKwsSilenceChunks);
+  if (!kws_was_silent_) {
+    if (cfg_.audio.kws_agc) {
+      auto* kws_pcm = reinterpret_cast<int16_t*>(kws_mono_buf_.data());
+      kws_agc_.Process(kws_pcm, kws_mono_buf_.size() / sizeof(int16_t));
+    }
+    if (kws_listener_) {
+      kws_listener_->AcceptPcm(kws_mono_buf_);
+    }
   }
 
   // 诊断心跳：每 5 秒记录一次采集是否在流动、单声道电平，用于判断卡死时采集链路是否中断
