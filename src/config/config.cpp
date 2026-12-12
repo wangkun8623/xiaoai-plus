@@ -222,6 +222,7 @@ Config load(const std::string& path) {
       const auto& kv = it->second;
       SetIfPresent(kv, "playback_gain", &cfg.audio.playback_gain);
       SetIfPresent(kv, "enable_aec", &cfg.audio.enable_aec);
+      SetIfPresent(kv, "kws_agc", &cfg.audio.kws_agc);
     }
   }
 

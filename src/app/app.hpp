@@ -13,6 +13,7 @@
 #include "audio/recorder.hpp"
 #include "config/config.hpp"
 #include "audio/aec_webrtc.hpp"
+#include "audio/kws_preprocess.hpp"
 #include "realtime/client.hpp"
 #include "realtime/client_ark.hpp"
 #include "actions/actions.hpp"
@@ -96,6 +97,7 @@ class App {
   std::vector<uint8_t> s16_buf_;
   std::vector<uint8_t> capture_mono_buf_;
   std::vector<uint8_t> kws_mono_buf_;
+  audio::KwsAgc kws_agc_;
   std::vector<uint8_t> reverse_ref_buf_;
 
   std::atomic<bool> running_{false};

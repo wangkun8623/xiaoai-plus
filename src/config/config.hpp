@@ -62,6 +62,7 @@ struct AudioPreset {
   int period_size{360};
   float playback_gain{1.0f};
   bool enable_aec{true};
+  bool kws_agc{true};
 };
 using Audio = AudioPreset;
 

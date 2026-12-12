@@ -118,6 +118,7 @@ add_library(xiaoai_plus_core
   src/audio/player_aplay.cpp
   src/config/config.cpp
   src/audio/aec_webrtc.cpp
+  src/audio/kws_preprocess.cpp
   src/realtime/client.cpp
   src/realtime/client_ark.cpp
   src/actions/actions.cpp

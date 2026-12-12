@@ -12,6 +12,7 @@
 
 #include "common/log.hpp"
 
+#include "audio/kws_preprocess.hpp"
 #include "wakeup/kws_zipformer.hpp"
 
 namespace xiaoai_plus::app {
@@ -489,6 +490,10 @@ void App::OnInputAudio(const std::vector<uint8_t>& chunk) {
   }
   if (aec_ && !reverse_ref_buf_.empty()) {
     aec_->AnalyzeReverseStream(reverse_ref_buf_.data(), reverse_ref_buf_.size());
+  }
+  if (cfg_.audio.kws_agc) {
+    auto* kws_pcm = reinterpret_cast<int16_t*>(kws_mono_buf_.data());
+    kws_agc_.Process(kws_pcm, kws_mono_buf_.size() / sizeof(int16_t));
   }
   if (kws_listener_) {
     kws_listener_->AcceptPcm(kws_mono_buf_);
