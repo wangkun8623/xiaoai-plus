@@ -32,8 +32,8 @@ constexpr int kTurnCloseDelayMs = 700;
 constexpr float kKwsThreshold = 0.05f;
 constexpr int kMinTriggerIntervalMs = 800;
 // KWS 静音门控：单块 90 ms，连续 8 块（约 0.72 s）峰值低于阈值就停推理。
-constexpr int kKwsSilencePeak = 500;
-constexpr int kKwsSilenceChunks = 8;
+constexpr int kKwsSilencePeak = 8000;  // 实测环境底噪峰值约 5k~6k，取 8k 才真正能门住
+constexpr int kKwsSilenceChunks = 10;
 
 bool IsFarewellText(const std::string& text) {
   // 纯净版：关闭「说再见自动挂断」逻辑。

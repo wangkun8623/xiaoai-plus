@@ -31,7 +31,7 @@ struct ZipformerKwsEngine::Impl {
           c.model_config.transducer.encoder = cfg.encoder_path;
           c.model_config.transducer.decoder = cfg.decoder_path;
           c.model_config.transducer.joiner = cfg.joiner_path;
-          c.model_config.num_threads = 4;
+          c.model_config.num_threads = 2;  // 4 线程把 4 核吃满，反而饿死采集线程
           c.model_config.provider = "cpu";
           c.keywords_threshold = kKwsThreshold;
           c.keywords_score = 3.5f;  // 关键词加权：真实人声命中率的关键旋钮（1.8 会漏）
