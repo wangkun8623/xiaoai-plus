@@ -746,11 +746,18 @@ void App::FinishSessionAndDisarm(const std::string& reason) {
     std::lock_guard<std::mutex> lock(mu_);
     ResetFarewellStateLocked();
   }
-  if (client_) {
-    client_->FinishSession(std::chrono::seconds(2));
-  }
+  // 顺序很重要：先把门控放回 idle、把灯关掉，再做可能阻塞的会话关闭。
+  // 原实现先 FinishSession(2s) 再 Disarm，实测在 OH2P 上门控会一直卡在 active
+  // 直到 60s 超时、灯也一直亮着（用户观感就是「灯长亮、再喊没反应」）。
   if (gate_) {
     gate_->Disarm(reason);
+  }
+  if (actions_) {
+    actions_->OnIdle();
+  }
+  if (client_) {
+    // 会话关闭放到后台线程，避免网络回调与计时线程互等造成僵死。
+    std::thread([this]() { client_->FinishSession(std::chrono::seconds(2)); }).detach();
   }
 }
 
