@@ -237,6 +237,9 @@ class OggOpusDecoder {
   }
 
   OpusDecoder* dec_ = nullptr;
+  long long packets_{0};
+  long long packets_failed_{0};
+  long long packets_skipped_{0};
   int channels_ = 0;
   std::vector<uint8_t> buf_;
   std::vector<uint8_t> packet_;
