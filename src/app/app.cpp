@@ -195,7 +195,20 @@ App::App(config::Config cfg) : cfg_(std::move(cfg)) {
   aec_ = std::make_unique<dsp::AecWebrtc>(cfg_.audio.sample_rate, 1);
 
   wakeup::Hooks hooks;
-  hooks.after_disarm = [this](const std::string&) { CancelWelcomeTimer(); };
+  // 门控回 idle 的统一收尾：除 FinishSessionAndDisarm 主动调用外，
+  // 门控自身超时（gate timeout -> idle）也会走到这里，此时必须关灯 + 关会话，
+  // 否则会出现「灯保持 41 常亮、再喊也没反应」的假死观感。
+  hooks.after_disarm = [this](const std::string& reason) {
+    CancelWelcomeTimer();
+    if (finishing_.exchange(false)) {
+      return;  // 已有收尾流程在跑
+    }
+    kLog->info("post-disarm cleanup: {}", reason);
+    if (actions_) actions_->OnIdle();
+    if (client_) {
+      std::thread([this]() { client_->FinishSession(std::chrono::seconds(2)); }).detach();
+    }
+  };
   hooks.on_arm = [this](const std::string& reason) { OnArm(reason); };
 
   gate_ = std::make_unique<wakeup::Gate>(std::chrono::seconds(kWakeupTimeoutSec), hooks);
@@ -791,6 +804,7 @@ void App::FinishSessionAndDisarm(const std::string& reason) {
   // 顺序很重要：先把门控放回 idle、把灯关掉，再做可能阻塞的会话关闭。
   // 原实现先 FinishSession(2s) 再 Disarm，实测在 OH2P 上门控会一直卡在 active
   // 直到 60s 超时、灯也一直亮着（用户观感就是「灯长亮、再喊没反应」）。
+  finishing_.store(true);
   if (gate_) {
     gate_->Disarm(reason);
   }
