@@ -67,9 +67,25 @@ std::vector<int16_t> LoadWavPcm16(const std::string& path, int* sample_rate) {
 int RunKwsSelfTest(const xiaoai_plus::config::Config& cfg, const std::string& wav) {
   int rate = 0;
   auto pcm = LoadWavPcm16(wav, &rate);
-  if (rate != cfg.audio.sample_rate) {
-    std::cout << "selftest: wav rate " << rate << " != " << cfg.audio.sample_rate << std::endl;
-    return 2;
+  // 设备上的录音素材多为 48 kHz，这里做整数倍抽取（箱式滤波）降到 16 kHz，
+  // 免去在音箱上装 ffmpeg。抽取后 0~8 kHz 保留，足够 KWS 使用。
+  const int want = cfg.audio.sample_rate;
+  if (rate != want) {
+    if (rate % want != 0 || rate <= 0) {
+      std::cout << "selftest: unsupported wav rate " << rate << std::endl;
+      return 2;
+    }
+    const int factor = rate / want;
+    std::vector<int16_t> down(pcm.size() / factor);
+    for (size_t i = 0; i + factor <= pcm.size(); i += factor) {
+      int32_t acc = 0;
+      for (int k = 0; k < factor; ++k) acc += pcm[i + k];
+      down[i / factor] = static_cast<int16_t>(acc / factor);
+    }
+    std::cout << "selftest: resampled " << rate << " -> " << want << " Hz (x1/" << factor << ")"
+              << std::endl;
+    pcm.swap(down);
+    rate = want;
   }
   xiaoai_plus::audio::KwsAgc agc;
   xiaoai_plus::wakeup::ZipformerKwsEngine engine(cfg.wakeup);
