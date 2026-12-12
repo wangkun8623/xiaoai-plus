@@ -344,20 +344,31 @@ bool ArkClient::StartSession(std::chrono::milliseconds timeout) {
       return false;
     }
 
+    // 实测：服务端只认扁平格式字段；嵌套 audio.input/output 会被忽略，
+    // 表现为 response.done 但既无文本也无音频（“灯亮不出声”）。
     nlohmann::json session = {
         {"model", cfg_.ark.model},
         {"modalities", {"text", "audio"}},
-        {"instructions", cfg_.ark.instructions},
-        {"audio",
-         {{"input",
-           {{"format", {{"type", "pcm"}, {"rate", cfg_.audio.sample_rate}}},
-            {"transcription", {{"enabled", cfg_.ark.enable_input_transcription}}}}},
-          {"output",
-           {{"format", {{"type", "pcm_s16le"}, {"rate", cfg_.ark.output_sample_rate}}},
-            {"voice", cfg_.ark.voice}}}}},
+        {"input_audio_format", "pcm16"},
+        {"output_audio_format", "pcm16"},
+        {"turn_detection",
+         {{"type", "server_vad"}, {"silence_duration_ms", 800}}},
     };
-    if (!cfg_.ark.system_role.empty()) {
-      session["instructions"] = cfg_.ark.system_role + "\n" + cfg_.ark.speaking_style;
+    if (!cfg_.ark.voice.empty()) {
+      session["voice"] = cfg_.ark.voice;
+    }
+    if (cfg_.ark.enable_input_transcription) {
+      session["transcription"] = {{"enabled", true}};
+    }
+    std::string instructions = cfg_.ark.instructions;
+    if (instructions.empty()) {
+      instructions = cfg_.ark.system_role;
+      if (!cfg_.ark.speaking_style.empty()) {
+        instructions += "\n" + cfg_.ark.speaking_style;
+      }
+    }
+    if (!instructions.empty()) {
+      session["instructions"] = instructions;
     }
 
     const nlohmann::json create_event = {
