@@ -37,6 +37,8 @@ class ArkClient : public IRealtimeClient {
   bool SendSayHello() override;
 
  private:
+  size_t output_audio_chunks_{0};
+  size_t output_audio_bytes_{0};
   std::string EndpointUrl() const;
   bool EnsureConnection(std::chrono::milliseconds timeout);
   bool OpenConnection(std::chrono::milliseconds timeout);

@@ -484,22 +484,38 @@ void ArkClient::HandleEvent(const nlohmann::json& ev) {
     return;
   }
 
+  if (type == "response.created") {
+    kLog->info("ark event: response.created");
+  }
+  if (type == "response.output_audio.started") {
+    kLog->info("ark event: response.output_audio.started");
+  }
+  if (type == "response.output_text.delta") {
+    // 文本增量很密集，只统计不逐条打印
+  }
   if (type == "response.created" || type == "response.output_audio.started") {
     if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(true);
     return;
   }
 
   if (type == "response.output_audio.delta") {
-    OnOutputAudio(AsString(ev.value("delta", nlohmann::json())));
+    const std::string b64 = AsString(ev.value("delta", nlohmann::json()));
+    output_audio_bytes_ += b64.size();
+    output_audio_chunks_ += 1;
+    OnOutputAudio(b64);
     return;
   }
 
   if (type == "response.output_audio.done" || type == "response.audio.done") {
+    kLog->info("ark audio done: chunks={} b64_bytes={}", output_audio_chunks_, output_audio_bytes_);
+    output_audio_chunks_ = 0;
+    output_audio_bytes_ = 0;
     if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(false);
     return;
   }
 
   if (type == "response.done") {
+    kLog->info("ark event: response.done (audio chunks={} b64_bytes={})", output_audio_chunks_, output_audio_bytes_);
     if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(false);
     if (callbacks_.on_chat_ended) callbacks_.on_chat_ended();
     return;
