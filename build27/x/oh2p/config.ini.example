@@ -1,0 +1,42 @@
+# 方舟 Realtime 直连（纯净版默认后端）
+[ark]
+backend = ark
+# 豆包语音新版控制台 Key；方舟 Key 只能做文本，不能做实时语音
+api_key = your_doubao_voice_api_key
+ws_url = wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue
+auth_mode = x_api_key
+model = 1.2.6.1
+voice = zh_female_vv_jupiter_bigtts
+system_role = 你是豆包同学，是小爱音箱上的语音助手。
+speaking_style = 语气自然、友好、简洁。
+output_sample_rate = 24000
+enable_input_transcription = true
+
+[wakeup]
+say_hello = 在
+
+[audio]
+playback_gain = 1.0
+
+# 纯净版只保留的本地动作：灯控 / 原厂避让 / 米家下发
+[actions]
+led_listen = 41
+led_speak = 3
+enable_led = true
+enable_oem_avoid = true
+enable_miot = true
+miot_service = miio
+miot_method = miot_rpc
+
+# 语音触发词 -> 米家 miot_rpc 原始 JSON（命中即下发，按书写顺序匹配）
+[miot_map]
+开客厅灯 = {"did":"123456789","siid":2,"aiid":1}
+关客厅灯 = {"did":"123456789","siid":2,"aiid":2}
+
+# 旧后端（豆包语音 openspeech）保留，回滚时把 backend 改成 openspeech
+[realtime]
+app_id = your_app_id
+access_token = your_access_token
+secret_key = your_secret_key
+model = 1.2.1.0
+bot_name = 豆包

@@ -65,14 +65,16 @@ std::vector<int16_t> LoadWavPcm16(const std::string& path, int* sample_rate) {
 }
 
 int RunKwsSelfTest(const xiaoai_plus::config::Config& cfg, const std::string& wav) {
+  std::cerr << "selftest: begin wav=" << wav << std::endl;
   int rate = 0;
   auto pcm = LoadWavPcm16(wav, &rate);
+  std::cerr << "selftest: loaded samples=" << pcm.size() << " rate=" << rate << std::endl;
   // 设备上的录音素材多为 48 kHz，这里做整数倍抽取（箱式滤波）降到 16 kHz，
   // 免去在音箱上装 ffmpeg。抽取后 0~8 kHz 保留，足够 KWS 使用。
   const int want = cfg.audio.sample_rate;
   if (rate != want) {
     if (rate % want != 0 || rate <= 0) {
-      std::cout << "selftest: unsupported wav rate " << rate << std::endl;
+      std::cerr << "selftest: unsupported wav rate " << rate << std::endl;
       return 2;
     }
     const int factor = rate / want;
@@ -82,13 +84,15 @@ int RunKwsSelfTest(const xiaoai_plus::config::Config& cfg, const std::string& wa
       for (int k = 0; k < factor; ++k) acc += pcm[i + k];
       down[i / factor] = static_cast<int16_t>(acc / factor);
     }
-    std::cout << "selftest: resampled " << rate << " -> " << want << " Hz (x1/" << factor << ")"
+    std::cerr << "selftest: resampled " << rate << " -> " << want << " Hz (x1/" << factor << ")"
               << std::endl;
     pcm.swap(down);
     rate = want;
   }
   xiaoai_plus::audio::KwsAgc agc;
+  std::cerr << "selftest: creating engine" << std::endl;
   xiaoai_plus::wakeup::ZipformerKwsEngine engine(cfg.wakeup);
+  std::cerr << "selftest: engine ready" << std::endl;
   const size_t total = pcm.size();
   const int16_t* p = pcm.data();
   const auto t0 = std::chrono::steady_clock::now();
@@ -102,7 +106,7 @@ int RunKwsSelfTest(const xiaoai_plus::config::Config& cfg, const std::string& wa
                                   frame.size() * sizeof(int16_t), rate, 1, 16);
     if (hit.has_value()) {
       ++hits;
-      std::cout << "selftest: HIT '" << hit->keyword << "' at " << (off * 1000 / rate) << " ms"
+      std::cerr << "selftest: HIT '" << hit->keyword << "' at " << (off * 1000 / rate) << " ms"
                 << std::endl;
       break;
     }
@@ -110,7 +114,7 @@ int RunKwsSelfTest(const xiaoai_plus::config::Config& cfg, const std::string& wa
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0).count();
   const long audio_ms = static_cast<long>(total * 1000 / rate);
-  std::cout << "selftest: audio_ms=" << audio_ms << " decode_ms=" << ms
+  std::cerr << "selftest: audio_ms=" << audio_ms << " decode_ms=" << ms
             << " rtf=" << (audio_ms > 0 ? static_cast<double>(ms) / audio_ms : 0.0)
             << " hits=" << hits << std::endl;
   return hits > 0 ? 0 : 3;

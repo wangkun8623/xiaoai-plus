@@ -13,6 +13,9 @@ if(DEFINED ENV{SYSROOT})
   set(CMAKE_SHARED_LINKER_FLAGS_INIT "--sysroot=${CMAKE_SYSROOT}")
 endif()
 
+set(CMAKE_C_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -mno-unaligned-access")
+set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -mno-unaligned-access")
+
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
