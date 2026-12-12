@@ -60,7 +60,7 @@ class App {
 
   void OnArm(const std::string& reason);
 
-  void StartWelcomeTimer();
+  void StartWelcomeTimer(int seconds, const char* reason);
   void CancelWelcomeTimer();
   void FinishSessionAndDisarm(const std::string& reason);
   void InterruptPlayback();

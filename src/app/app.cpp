@@ -22,7 +22,11 @@ const auto kLog = xiaoai_plus::GetLogger("app");
 
 constexpr int kWakeupTimeoutSec = 60;
 constexpr int kWelcomeResponseTimeoutSec = 20;
-constexpr float kKwsThreshold = 0.10f;
+// 用户已开口但一直拿不到 ASR 结果/回答时的兜底超时（秒）
+constexpr int kNoResponseTimeoutSec = 12;
+// 已拿到 ASR 文本但模型一直没开口时的兜底超时（秒）
+constexpr int kNoAnswerTimeoutSec = 15;
+constexpr float kKwsThreshold = 0.06f;
 constexpr int kMinTriggerIntervalMs = 800;
 
 bool IsFarewellText(const std::string& text) {
@@ -598,7 +602,8 @@ void App::OnSetAiSpeaking(bool is_speaking) {
 }
 
 void App::OnAsrFinal(const std::string& text) {
-  CancelWelcomeTimer();
+  kLog->info("asr final: {}", text);
+  StartWelcomeTimer(kNoAnswerTimeoutSec, "no_answer_timeout");
   if (gate_ && gate_->step() == wakeup::Step::kActive) {
     gate_->RefreshTimeout();
   }
@@ -610,7 +615,15 @@ void App::OnAsrFinal(const std::string& text) {
 }
 
 void App::OnUserActivity() {
-  CancelWelcomeTimer();
+  kLog->info("server speech_started");
+  bool speaking = false;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    speaking = is_ai_speaking_;
+  }
+  if (!speaking && gate_ && gate_->step() == wakeup::Step::kActive) {
+    StartWelcomeTimer(kNoResponseTimeoutSec, "no_response_timeout");
+  }
   if (gate_ && gate_->step() == wakeup::Step::kActive) {
     gate_->RefreshTimeout();
   }
@@ -691,20 +704,21 @@ void App::OnArm(const std::string& reason) {
     gate_->Disarm("say_hello_failed");
     return;
   }
-  StartWelcomeTimer();
+  StartWelcomeTimer(kWelcomeResponseTimeoutSec, "welcome_timeout");
 }
 
-void App::StartWelcomeTimer() {
+void App::StartWelcomeTimer(int seconds, const char* reason) {
   CancelWelcomeTimer();
   const auto epoch = ++welcome_epoch_;
+  const std::string why = reason ? reason : "welcome_timeout";
   {
     std::lock_guard<std::mutex> lock(welcome_mu_);
     welcome_cancelled_ = false;
   }
 
-  std::thread timer([this, epoch]() {
+  std::thread timer([this, epoch, seconds, why]() {
     std::unique_lock<std::mutex> lock(welcome_mu_);
-    const auto timeout = std::chrono::seconds(kWelcomeResponseTimeoutSec);
+    const auto timeout = std::chrono::seconds(seconds);
     const bool cancelled = welcome_cv_.wait_for(lock, timeout, [this, epoch]() {
       return welcome_cancelled_ || !running_.load() || welcome_epoch_.load() != epoch;
     });
@@ -712,7 +726,7 @@ void App::StartWelcomeTimer() {
       return;
     }
     lock.unlock();
-    FinishSessionAndDisarm("welcome_timeout");
+    FinishSessionAndDisarm(why);
   });
   std::lock_guard<std::mutex> lock(welcome_thread_mu_);
   welcome_thread_ = std::move(timer);
