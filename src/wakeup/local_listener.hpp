@@ -25,6 +25,10 @@ class LocalListener {
 
   explicit LocalListener(Config cfg);
   void AcceptPcm(const std::vector<uint8_t>& chunk);
+  // Drop any buffered decoder state. Called when a session ends so the tail of
+  // the previous turn cannot poison the next wake, and whenever audio was
+  // skipped while the gate was busy (the waveform had a hole).
+  void ResetEngine();
   void Close();
 
  private:
@@ -36,6 +40,7 @@ class LocalListener {
   std::chrono::steady_clock::time_point last_trigger_{};
   std::chrono::steady_clock::time_point last_drop_log_{};
   bool closed_{false};
+  bool need_reset_{false};
 };
 
 }  // namespace xiaoai_plus::wakeup

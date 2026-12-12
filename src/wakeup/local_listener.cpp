@@ -18,7 +18,16 @@ void LocalListener::AcceptPcm(const std::vector<uint8_t>& chunk) {
 
   if (cfg_.gate->step() != Step::kIdle) {
     DropDiag("gate busy");
+    // The audio stream now has a hole in it; the decoder must not splice the
+    // two sides together on the next wake attempt.
+    need_reset_ = true;
     return;
+  }
+
+  if (need_reset_) {
+    need_reset_ = false;
+    cfg_.kws_engine->Reset();
+    kLog->info("kws stream reset after gap");
   }
 
   auto hit = cfg_.kws_engine->AcceptPcm16(chunk.data(), chunk.size(), cfg_.sample_rate,
@@ -51,6 +60,14 @@ void LocalListener::AcceptPcm(const std::vector<uint8_t>& chunk) {
     last_trigger_ = now;
   } else {
     kLog->info("kws trigger rejected: keyword='{}'", hit->keyword);
+  }
+}
+
+void LocalListener::ResetEngine() {
+  std::lock_guard<std::mutex> lock(mu_);
+  need_reset_ = false;
+  if (cfg_.kws_engine) {
+    cfg_.kws_engine->Reset();
   }
 }
 

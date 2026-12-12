@@ -209,6 +209,7 @@ App::App(config::Config cfg) : cfg_(std::move(cfg)) {
       return;  // 已有收尾流程在跑
     }
     kLog->info("post-disarm cleanup: {}", reason);
+    if (kws_listener_) kws_listener_->ResetEngine();
     if (actions_) actions_->OnIdle();
     if (client_) {
       std::thread([this]() { client_->FinishSession(std::chrono::seconds(2)); }).detach();
