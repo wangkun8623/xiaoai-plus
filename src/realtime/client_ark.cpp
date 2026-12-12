@@ -1,5 +1,7 @@
 #include "realtime/client_ark.hpp"
 
+#include <cstring>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -101,6 +103,135 @@ std::vector<uint8_t> ResamplePcm16(const std::vector<uint8_t>& in, int from_rate
   }
   return out;
 }
+
+
+// ---------------------------------------------------------------------------
+// Opus/Ogg 下行解码
+// 实测：duplex 端点的 TTS 一律返回 Ogg Opus（24kHz），无论 output_audio_format
+// 传 pcm16 / pcm / s16le 都一样。直接把这坨字节当 PCM 喂 aplay = 无声/杂音，
+// 这就是“灯亮但不出声”的根因。设备自带 libopus.so.0，用 dlopen 动态调用即可，
+// 不必引入编译期依赖。
+// ---------------------------------------------------------------------------
+namespace {
+
+extern "C" {
+struct OpusDecoder;
+OpusDecoder* opus_decoder_create(int32_t fs, int channels, int* error);
+int opus_decode(OpusDecoder* st, const unsigned char* data, int32_t len, int16_t* pcm,
+                int frame_size, int decode_fec);
+void opus_decoder_destroy(OpusDecoder* st);
+}
+
+class OggOpusDecoder {
+ public:
+  ~OggOpusDecoder() { Reset(); }
+
+  void Reset() {
+    if (dec_) opus_decoder_destroy(dec_);
+    dec_ = nullptr;
+    channels_ = 0;
+    buf_.clear();
+    packet_.clear();
+  }
+
+  // 喂入任意切分的 Ogg 字节流，返回本次解出的 48k 单声道 PCM16
+  std::vector<uint8_t> Feed(const std::vector<uint8_t>& data) {
+    buf_.insert(buf_.end(), data.begin(), data.end());
+    pcm48_.clear();
+    size_t guard = 0;
+    while (guard++ < 512) {
+      if (buf_.size() < 27) break;
+      if (!(buf_[0] == 'O' && buf_[1] == 'g' && buf_[2] == 'g' && buf_[3] == 'S')) {
+        const auto pos = FindMagic();
+        if (pos == std::string::npos) {
+          buf_.clear();
+          break;
+        }
+        buf_.erase(buf_.begin(), buf_.begin() + static_cast<long>(pos));
+        continue;
+      }
+      const int nsegs = buf_[26];
+      if (buf_.size() < static_cast<size_t>(27 + nsegs)) break;
+      size_t payload = 0;
+      for (int i = 0; i < nsegs; ++i) payload += buf_[27 + i];
+      const size_t total = 27 + nsegs + payload;
+      if (buf_.size() < total) break;
+      const uint8_t* seg = buf_.data() + 27;
+      const uint8_t* body = buf_.data() + 27 + nsegs;
+      size_t off = 0;
+      for (int i = 0; i < nsegs; ++i) {
+        const int len = seg[i];
+        packet_.insert(packet_.end(), body + off, body + off + len);
+        off += len;
+        if (len < 255) {
+          HandlePacket();
+          packet_.clear();
+        }
+      }
+      buf_.erase(buf_.begin(), buf_.begin() + static_cast<long>(total));
+    }
+    return pcm48_;
+  }
+
+ private:
+  size_t FindMagic() const {
+    if (buf_.size() < 4) return std::string::npos;
+    for (size_t i = 1; i + 3 < buf_.size(); ++i) {
+      if (buf_[i] == 'O' && buf_[i + 1] == 'g' && buf_[i + 2] == 'g' && buf_[i + 3] == 'S') return i;
+    }
+    return std::string::npos;
+  }
+
+  void HandlePacket() {
+    if (packet_.size() >= 8 && std::memcmp(packet_.data(), "OpusHead", 8) == 0) {
+      channels_ = packet_.size() >= 10 ? packet_[9] : 1;
+      if (channels_ < 1) channels_ = 1;
+      int err = 0;
+      if (dec_) opus_decoder_destroy(dec_);
+      dec_ = opus_decoder_create(48000, channels_, &err);
+      kLog->info("opus decoder ready: channels={} err={}", channels_, err);
+      return;
+    }
+    if (packet_.size() >= 8 && std::memcmp(packet_.data(), "OpusTags", 8) == 0) {
+      return;
+    }
+    if (!dec_ || packet_.empty()) return;
+    int16_t frame[5760 * 2];
+    const int n = opus_decode(dec_, packet_.data(), static_cast<int32_t>(packet_.size()), frame,
+                              5760, 0);
+    if (n <= 0) return;
+    decoded_samples_ += n;
+    const size_t bytes = static_cast<size_t>(n) * channels_ * sizeof(int16_t);
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(frame);
+    if (channels_ == 1) {
+      pcm48_.insert(pcm48_.end(), p, p + bytes);
+    } else {
+      // 双声道折叠成单声道
+      for (int i = 0; i < n; ++i) {
+        int32_t mix = 0;
+        for (int c = 0; c < channels_; ++c) mix += frame[i * channels_ + c];
+        const int16_t v = static_cast<int16_t>(mix / channels_);
+        const uint8_t* vp = reinterpret_cast<const uint8_t*>(&v);
+        pcm48_.insert(pcm48_.end(), vp, vp + sizeof(v));
+      }
+    }
+  }
+
+  OpusDecoder* dec_ = nullptr;
+  int channels_ = 0;
+  std::vector<uint8_t> buf_;
+  std::vector<uint8_t> packet_;
+  std::vector<uint8_t> pcm48_;
+
+ public:
+  bool Initialized() const { return dec_ != nullptr; }
+
+  long long decoded_samples_ = 0;
+};
+
+OggOpusDecoder g_opus_decoder;
+
+}  // namespace
 
 bool AsBool(const nlohmann::json& v) { return v.is_boolean() && v.get<bool>(); }
 
@@ -564,15 +695,27 @@ void ArkClient::OnOutputAudio(const std::string& base64_pcm) {
   if (base64_pcm.empty()) {
     return;
   }
-  auto pcm = Base64Decode(base64_pcm);
-  if (pcm.empty()) {
+  auto raw = Base64Decode(base64_pcm);
+  if (raw.empty()) {
     return;
   }
-  if (cfg_.ark.output_sample_rate > 0 &&
-      cfg_.ark.output_sample_rate != cfg_.audio.sample_rate) {
-    pcm = ResamplePcm16(pcm, cfg_.ark.output_sample_rate, cfg_.audio.sample_rate);
+  // duplex 的 TTS 固定返回 Ogg Opus，先解码成 48k PCM16 再降采样到本地播放率。
+  bool is_ogg = raw.size() >= 4 && raw[0] == 'O' && raw[1] == 'g' && raw[2] == 'g' && raw[3] == 'S';
+  std::vector<uint8_t> pcm;
+  if (is_ogg || !g_opus_decoder.Initialized()) {
+    pcm = g_opus_decoder.Feed(raw);
+    if (pcm.empty()) {
+      return;
+    }
+    pcm = ResamplePcm16(pcm, 48000, cfg_.audio.sample_rate);
+  } else {
+    pcm = raw;
+    if (cfg_.ark.output_sample_rate > 0 &&
+        cfg_.ark.output_sample_rate != cfg_.audio.sample_rate) {
+      pcm = ResamplePcm16(pcm, cfg_.ark.output_sample_rate, cfg_.audio.sample_rate);
+    }
   }
-  if (callbacks_.on_audio) {
+  if (!pcm.empty() && callbacks_.on_audio) {
     callbacks_.on_audio(pcm);
   }
 }

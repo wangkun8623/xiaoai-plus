@@ -46,6 +46,17 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(spdlog)
 
+FetchContent_Declare(
+  opus
+  GIT_REPOSITORY https://github.com/xiph/opus.git
+  GIT_TAG v1.4
+)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(opus)
+
 find_package(Threads REQUIRED)
 
 # --- sherpa-onnx static libraries ---
@@ -131,6 +142,7 @@ target_link_libraries(xiaoai_plus_core
     nlohmann_json::nlohmann_json
     ixwebsocket::ixwebsocket
     spdlog::spdlog
+    opus
     ${SHERPA_ONNX_STATIC_LIBRARIES}
     ${WEBRTC_STATIC_LIB}
     ${ZLIB_STATIC_LIB}
