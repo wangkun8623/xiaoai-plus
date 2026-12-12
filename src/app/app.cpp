@@ -817,10 +817,8 @@ void App::InterruptPlayback() {
   if (player_) {
     player_->Interrupt();
   }
-  const int rc = std::system("mphelper pause");
-  if (rc != 0) {
-    kLog->warn("mphelper pause failed: rc={}", rc);
-  }
+  // 纯净版不再调用 mphelper pause：ubus/mphelper 在 OH2P 上偶发无响应，
+  // std::system 会阻塞网络回调线程，导致整条会话收尾卡死（灯长亮、再喊无响应）。
   if (actions_) actions_->OnListen();
 }
 

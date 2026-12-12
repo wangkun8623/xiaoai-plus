@@ -5,6 +5,8 @@
 namespace xiaoai_plus::wakeup {
 
 namespace {
+constexpr auto kActive_ = Step::kActive;
+constexpr auto kIdle_ = Step::kIdle;
 const auto kLog = xiaoai_plus::GetLogger("gate");
 }  // namespace
 
@@ -25,11 +27,11 @@ bool Gate::TryWakeup(const std::string& keyword) {
   std::function<void(const std::string&)> on_arm;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (step_ != Step::kIdle) {
+    if (step_ != kIdle_) {
       kLog->info("gate reject wakeup: busy");
       return false;
     }
-    step_ = Step::kActive;
+    step_ = kActive_;
     RefreshTimeoutLocked();
     on_arm = hooks_.on_arm;
   }
@@ -45,8 +47,8 @@ void Gate::Activate(const std::string& reason) {
   std::function<void(const std::string&)> on_arm;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    was_idle = (step_ == Step::kIdle);
-    step_ = Step::kActive;
+    was_idle = (step_ == kIdle_);
+    step_ = kActive_;
     RefreshTimeoutLocked();
     on_arm = hooks_.on_arm;
   }
@@ -59,10 +61,10 @@ void Gate::Disarm(const std::string& reason) {
   std::function<void(const std::string&)> after;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (step_ == Step::kIdle) {
+    if (step_ == kIdle_) {
       return;
     }
-    step_ = Step::kIdle;
+    step_ = kIdle_;
     ++timeout_epoch_;
     after = hooks_.after_disarm;
   }
@@ -75,7 +77,7 @@ void Gate::Disarm(const std::string& reason) {
 
 void Gate::RefreshTimeout() {
   std::lock_guard<std::mutex> lock(mu_);
-  if (step_ == Step::kActive) {
+  if (step_ == kActive_) {
     RefreshTimeoutLocked();
   }
 }
@@ -92,7 +94,7 @@ void Gate::SetAiSpeaking(bool is_speaking) {
     return;
   }
   is_ai_speaking_ = is_speaking;
-  if (step_ != Step::kActive) {
+  if (step_ != kActive_) {
     return;
   }
 
@@ -124,28 +126,39 @@ void Gate::Close() {
 void Gate::TimeoutLoop() {
   std::unique_lock<std::mutex> lock(mu_);
   while (!closed_) {
-    if (step_ != Step::kActive) {
-      timeout_cv_.wait(lock, [this]() { return closed_ || step_ == Step::kActive; });
+    if (step_ != kActive_) {
+      timeout_cv_.wait(lock, [this]() { return closed_ || step_ == kActive_; });
       continue;
     }
 
     if (is_ai_speaking_) {
+      // 说话中暂停超时，但暂停必须有上限：服务端漏发 response.done 时
+      // is_ai_speaking_ 会一直挂着，门控就永久 active、灯常亮。
       const auto epoch = timeout_epoch_;
-      timeout_cv_.wait(lock, [this, epoch]() {
-        return closed_ || step_ != Step::kActive || timeout_epoch_ != epoch || !is_ai_speaking_;
+      const bool woken = timeout_cv_.wait_for(lock, std::chrono::seconds(30), [this, epoch]() {
+        return closed_ || step_ != kActive_ || timeout_epoch_ != epoch || !is_ai_speaking_;
       });
+      if (!woken && step_ == kActive_ && is_ai_speaking_) {
+        step_ = kIdle_;
+        ++timeout_epoch_;
+        auto after = hooks_.after_disarm;
+        lock.unlock();
+        kLog->info("gate timeout -> idle (speaking stalled)");
+        if (after) after("timeout_speaking_stalled");
+        lock.lock();
+      }
       continue;
     }
 
     const auto epoch = timeout_epoch_;
     const auto deadline = timeout_deadline_;
     if (timeout_cv_.wait_until(lock, deadline, [this, epoch]() {
-          return closed_ || step_ != Step::kActive || timeout_epoch_ != epoch || is_ai_speaking_;
+          return closed_ || step_ != kActive_ || timeout_epoch_ != epoch || is_ai_speaking_;
         })) {
       continue;
     }
 
-    step_ = Step::kIdle;
+    step_ = kIdle_;
     ++timeout_epoch_;
     auto after = hooks_.after_disarm;
     lock.unlock();
