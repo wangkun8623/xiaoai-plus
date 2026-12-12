@@ -221,6 +221,7 @@ Config load(const std::string& path) {
     if (auto it = sections.find("audio"); it != sections.end()) {
       const auto& kv = it->second;
       SetIfPresent(kv, "playback_gain", &cfg.audio.playback_gain);
+      SetIfPresent(kv, "enable_aec", &cfg.audio.enable_aec);
     }
   }
 

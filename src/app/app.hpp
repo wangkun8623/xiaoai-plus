@@ -89,6 +89,8 @@ class App {
   bool farewell_chat_ended_{false};
   bool farewell_tts_started_{false};
   size_t pending_playback_chunks_{0};
+  size_t playback_bytes_logged_{0};
+  std::chrono::steady_clock::time_point playback_log_ts_{};
 
   // Reused capture-thread buffers to reduce per-frame allocations.
   std::vector<uint8_t> s16_buf_;

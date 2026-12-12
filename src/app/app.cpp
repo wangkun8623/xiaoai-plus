@@ -192,7 +192,11 @@ App::App(config::Config cfg) : cfg_(std::move(cfg)) {
   player_ = std::make_unique<audio::AplayPlayer>(player_audio, cfg_.budget.output_queue_frames);
 
   // NS/AGC/AEC run on mono audio for uplink audio processing.
-  aec_ = std::make_unique<dsp::AecWebrtc>(cfg_.audio.sample_rate, 1);
+  if (cfg_.audio.enable_aec) {
+    aec_ = std::make_unique<dsp::AecWebrtc>(cfg_.audio.sample_rate, 1);
+  } else {
+    kLog->warn("AEC disabled by config (debug only)");
+  }
 
   wakeup::Hooks hooks;
   // 门控回 idle 的统一收尾：除 FinishSessionAndDisarm 主动调用外，
@@ -553,6 +557,16 @@ void App::OnAudio(const std::vector<uint8_t>& chunk) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     ++pending_playback_chunks_;
+  }
+
+  {
+    const auto now = std::chrono::steady_clock::now();
+    if (playback_bytes_logged_ == 0 ||
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - playback_log_ts_).count() > 500) {
+      playback_log_ts_ = now;
+      playback_bytes_logged_ += chunk.size();
+      kLog->info("playback chunk: got {} bytes (session total {})", chunk.size(), playback_bytes_logged_);
+    }
   }
 
   const float gain = cfg_.audio.playback_gain;
