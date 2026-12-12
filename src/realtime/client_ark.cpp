@@ -1,6 +1,5 @@
 #include "realtime/client_ark.hpp"
 
-#include <cstdio>
 #include <cstring>
 
 #include <algorithm>
@@ -137,17 +136,6 @@ class OggOpusDecoder {
 
   // 喂入任意切分的 Ogg 字节流，返回本次解出的 48k 单声道 PCM16
   std::vector<uint8_t> Feed(const std::vector<uint8_t>& data) {
-    {
-      // 调试用：把下行 Ogg 原始流落盘，便于离线核对解码丢失
-      static std::FILE* dump = nullptr;
-      static size_t dumped = 0;
-      if (!dump) dump = std::fopen("/tmp/down.ogg", "wb");
-      if (dump && dumped < (4u << 20)) {
-        std::fwrite(data.data(), 1, data.size(), dump);
-        std::fflush(dump);
-        dumped += data.size();
-      }
-    }
     buf_.insert(buf_.end(), data.begin(), data.end());
     pcm48_.clear();
     size_t guard = 0;
@@ -207,18 +195,11 @@ class OggOpusDecoder {
     if (packet_.size() >= 8 && std::memcmp(packet_.data(), "OpusTags", 8) == 0) {
       return;
     }
-    if (!dec_ || packet_.empty()) {
-      ++packets_skipped_;
-      return;
-    }
+    if (!dec_ || packet_.empty()) return;
     int16_t frame[5760 * 2];
-    ++packets_;
     const int n = opus_decode(dec_, packet_.data(), static_cast<int32_t>(packet_.size()), frame,
                               5760, 0);
-    if (n <= 0) {
-      ++packets_failed_;
-      return;
-    }
+    if (n <= 0) return;
     decoded_samples_ += n;
     const size_t bytes = static_cast<size_t>(n) * channels_ * sizeof(int16_t);
     const uint8_t* p = reinterpret_cast<const uint8_t*>(frame);
@@ -244,14 +225,6 @@ class OggOpusDecoder {
 
  public:
   bool Initialized() const { return dec_ != nullptr; }
-
-  std::string Stats() const {
-    return "packets=" + std::to_string(packets_) + " failed=" + std::to_string(packets_failed_) +
-           " skipped=" + std::to_string(packets_skipped_) +
-           " samples48k=" + std::to_string(decoded_samples_);
-  }
-
-  void ResetStats() { packets_ = packets_failed_ = packets_skipped_ = 0; decoded_samples_ = 0; }
 
   long long decoded_samples_ = 0;
 };
@@ -676,9 +649,7 @@ void ArkClient::HandleEvent(const nlohmann::json& ev) {
   }
 
   if (type == "response.output_audio.done" || type == "response.audio.done") {
-    kLog->info("ark audio done: chunks={} b64_bytes={} {}", output_audio_chunks_, output_audio_bytes_,
-               g_opus_decoder.Stats());
-    g_opus_decoder.ResetStats();
+    kLog->info("ark audio done: chunks={} b64_bytes={}", output_audio_chunks_, output_audio_bytes_);
     output_audio_chunks_ = 0;
     output_audio_bytes_ = 0;
     if (callbacks_.on_set_ai_speaking) callbacks_.on_set_ai_speaking(false);
